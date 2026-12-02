@@ -4,6 +4,8 @@
 void run() {
 
     AppComponent components;
+
+    server.run();
 }
 
 int main() {
