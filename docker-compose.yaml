@@ -16,8 +16,8 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./sql:/docker-entrypoint-initdb.db
-  
+      - ./sql:/docker-entrypoint-initdb.d
+
   cpp-raw:
     build: ./apis/cpp/raw
     container_name: polyglot-cpp-raw

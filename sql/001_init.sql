@@ -1,13 +1,42 @@
-/***Escrever o Script de Migração Inicial (** **sql/001\_init.sql** **)**:
-* Criar o arquivo SQL contendo as instruções de criação de tabelas com a cláusula `IF NOT EXISTS`:
-  * **languages**: Campos `id` (chave primária autoincrementável), `name` e `code` (único).
-  * **courses**: Campos `id`, `languageId` (chave estrangeira para `languages.id`), `title`, `level`, `workloadHours` e `price`.
-  * **students**: Campos `id`, `fullName`, `email` (único) e `active` (booleano).
-  * **enrollments**: Campos `id`, `studentId` (chave estrangeira), `courseId` (chave estrangeira), `enrolledAt` e `status*/
+CREATE TYPE level AS ENUM('INTRODUTORY', 'BASIC', 'BEGINER', 'INTERMEDIATE', 'ADVANCED', 'EXPERIENT', 'FLUENT');
 
-CREATE TABLE IF NOT EXISTS languages {
-    id INT SERIAL NOT NULL,
-    language_name VARCHAR(255),
-    code VARCHAR(64) NOT NULL
-};
+CREATE TYPE enrolled AS ENUM('ENROLLED', 'UNENROLLED', 'SUSPENDED', 'GRADUATED');
 
+CREATE TABLE IF NOT EXISTS languages (
+  id SERIAL PRIMARY KEY,
+  language_name VARCHAR(255) NOT NULL,
+  code VARCHAR(64) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS courses (
+  id SERIAL PRIMARY KEY,
+  language_id INT NOT NULL,
+  title VARCHAR(255) NOT NULL UNIQUE,
+  course_level level NOT NULL,
+  workloadHours DECIMAL(5,2) NOT NULL,
+  price DECIMAL(6,2) NOT NULL,
+  CONSTRAINT fk_language
+      FOREIGN KEY(language_id)
+        REFERENCES languages(id)
+);
+
+CREATE TABLE IF NOT EXISTS students (
+  id SERIAL PRIMARY KEY,
+  fullname VARCHAR(255) NOT NULL,
+  email VARCHAR(255) UNIQUE NOT NULL,
+  active BOOLEAN NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS enrollments (
+  id SERIAL PRIMARY KEY,
+  student_id INT NOT NULL,
+  course_id INT NOT NULL,
+  enrolled_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  status enrolled NOT NULL,
+  CONSTRAINT fk_student
+      FOREIGN KEY(student_id)
+        REFERENCES students(id),
+  CONSTRAINT fk_course
+      FOREIGN KEY(course_id)
+        REFERENCES courses(id)
+);

@@ -2,21 +2,32 @@ cmake_minimum_required(VERSION 3.10)
 project(polyglot_lab CXX)
 
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Encontrar bibliotecas
-find_library(oatpp)
-find_library(oatpp-postgresql)
-find_library(oatpp-swagger)
+# Busca os pacotes instalados no sistema
+find_package(oatpp 1.4.0 REQUIRED)
+find_package(oatpp-swagger 1.4.0 REQUIRED)
+find_package(oatpp-postgresql 1.4.0 REQUIRED)
 
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
+# Define o executável com arquivos .cpp
+file(GLOB_RECURSE SOURCES "src/*.cpp")
+add_executable(${PROJECT_NAME} ${SOURCES})
 
-add_executable(${PROJECT_NAME}
-    App.cpp
+# Inclui os diretórios de cabeçalhos
+target_include_directories(${PROJECT_NAME} PRIVATE
+    src
+    ${oatpp_INCLUDE_DIRS}
+    ${oatpp-swagger_INCLUDE_DIRS}
+    ${oatpp-postgresql_INCLUDE_DIRS}
 )
 
-link_libraries(${PROJECT_NAME}
-    Oat++::oatpp
-    Oat++::oatpp-postgresql
-    Oat++::oatpp-swagger
+# Define o caminho dos arquivos estáticos do Swagger UI
+add_definitions(
+    -DOATPP_SWAGGER_RES_PATH="/usr/local/include/oatpp-1.3.0/bin/oatpp-swagger/res"
+)
+
+# Linka as bibliotecas do Oat++ ao executável
+target_link_libraries(${PROJECT_NAME}
+    PUBLIC oatpp::oatpp
+    PUBLIC oatpp::oatpp-swagger
+    PUBLIC oatpp::oatpp-postgresql
 )

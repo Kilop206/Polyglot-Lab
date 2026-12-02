@@ -23,7 +23,7 @@
     #include <unistd.h>     // fechar descritores de socket
 
     using SocketType = int; // SocketType é apenas um número inteiro
-    constexpr SocketType INVALID_SOCK = -1 // funções POSIX retornam -1 quando ocorreme erros
+    constexpr SocketType INVALID_SOCK = -1; // funções POSIX retornam -1 quando ocorreme erros
     inline void closeSocket(SocketType s) {
         close(s);
     }
