@@ -1,0 +1,17 @@
+# Compilação
+FROM gcc:13-bookworm AS builder
+
+WORKDIR /app
+COPY . .
+
+# Compila o código
+RUN g++ -O3 -std=c++20 main.cpp -o server -lpthread
+
+# Imagem final enxuta
+FROM debian:bookworm-slim
+
+WORKDIR /app
+COPY --from=builder /app/server .
+
+EXPOSE 8080
+CMD ["./server"]

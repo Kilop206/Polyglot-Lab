@@ -64,7 +64,7 @@ int main() {
     /* htons ("Host TO Network Short") converte 80808 de bytes do processador
      * (geralmente Little Endian) para a ordem padrão de rede (Big Endian)
      */
-    addr.sin_port = htons(8081);
+    addr.sin_port = htons(8080);
 
     // vincula o socket ao endereço IP e à porta configurada
     if(bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {

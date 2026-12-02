@@ -1,0 +1,30 @@
+# Instalação do Oat++ e compilação da API
+FROM gcc:13-bookworm AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    cmake \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Clona, compila e instala o módulo core do Oat++
+RUN git clone --depth 1 --branch 1.3.0-latest https://github.com /tmp/oatpp && \
+    mkdir -p /tmp/oatpp/build && cd /tmp/oatpp/build && \
+    cmake .. && make -j$(nproc) install && \
+    rm -rf /tmp/oatpp
+
+# Copia e compila a API
+WORKDIR /app
+COPY . .
+
+RUN mkdir -p build && cd build && \
+    cmake .. && make -j$(nproc)
+
+# Imagem final enxuta
+FROM debian:bookworm-slim
+
+WORKDIR /app
+# Copia o executável gerado
+COPY --from=builder /app/build/polyglot_lab ./server
+
+EXPOSE 8080
+CMD ["./server"]
