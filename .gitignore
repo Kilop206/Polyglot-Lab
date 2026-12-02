@@ -1,1 +1,7 @@
-*.exe
+secrets/
+secrets/**
+
+.env
+
+**/build/
+**/build/**
