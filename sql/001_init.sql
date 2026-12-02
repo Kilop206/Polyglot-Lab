@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS courses (
   language_id INT NOT NULL,
   title VARCHAR(255) NOT NULL UNIQUE,
   course_level level NOT NULL,
-  workloadHours DECIMAL(5,2) NOT NULL,
+  workload_hours DECIMAL(5,2) NOT NULL,
   price DECIMAL(6,2) NOT NULL,
   CONSTRAINT fk_language
       FOREIGN KEY(language_id)
