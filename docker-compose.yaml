@@ -13,10 +13,24 @@ services:
       POSTGRES_DB_FILE: /run/secrets/db_name
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
-      - "5432:5432"
+      - "54321:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./sql:/docker-entrypoint-initdb.d
+
+  grafana:
+      image: grafana/grafana:latest
+      restart: on-failure
+      secrets:
+        - grafana_name
+        - grafana_password
+      environment:
+        GF_SECURITY_ADMIN_USER__FILE: /run/secrets/grafana_name
+        GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      ports:
+        - "30000:3000"
+      volumes:
+        - grafana_data:/var/lib/grafana
 
   cpp-raw:
     build: ./apis/cpp/raw
@@ -34,6 +48,7 @@ services:
 
 volumes:
   postgres_data:
+  grafana_data:
 
 secrets:
   db_user:
@@ -42,3 +57,8 @@ secrets:
     file: ./secrets/db_password.txt
   db_name:
     file: ./secrets/db_name.txt
+    
+  grafana_name:
+    file: ./secrets/grafana_name.txt
+  grafna_password:
+    file: ./secrets/grafana_password.txt
