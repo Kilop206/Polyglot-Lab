@@ -40,8 +40,8 @@ class CoursesDto : public oatpp::DTO {
     DTO_FIELD(Int32, id);
     DTO_FIELD(Int32, language_id)
     DTO_FIELD(String, title);
-    DTO_FIELD(String, course_level);
-    DTO_FIELD(Float32, worload_hours);
+    DTO_FIELD(Enum<CourseLevel>, course_level) = CourseLevel::Introdutory;
+    DTO_FIELD(Float32, workload_hours);
     DTO_FIELD(Float32, price);
 
     void validate() const {
@@ -55,10 +55,15 @@ class CoursesDto : public oatpp::DTO {
                           title->length() <= 255,
                           Status::CODE_422, "O campo 'title' é obrigatório e deve ter menos de 256 caracteres.");
 
-        OATPP_ASSERT_HTTP(course_level && 
-                          !course_level->empty() && 
-                          course_level->length() <= 64, 
-                          Status::CODE_422, "O campo 'code' é obrigatório e deve ter menos de 64 caracteres.");
+        OATPP_ASSERT_HTTP(workload_hours && 
+                          !workload_hourse->empty() &&
+                          workload_hours > 0,
+                          Status::CODE_422, "O campo 'workload_hours' é obrigatório e deve ser maior que 0");
+
+        OATPP_ASSERT_HTTP(price &&
+                          !price->empty() &&
+                          price >= 0,
+                          Status::CODE_422, "O campo 'price' é obrigatório e deve ser 0 ou maior")
 
         OATPP_ASSERT_HTTP()
     }
