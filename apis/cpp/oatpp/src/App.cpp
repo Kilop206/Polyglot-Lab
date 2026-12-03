@@ -1,11 +1,11 @@
-#include "./AppComponent.hpp"
 #include "oatpp/Environment.hpp"
+
+#include "./AppComponent.hpp"
+#include "./dto/DTOs.hpp"
 
 void run() {
 
     AppComponent components;
-
-    server.run();
 }
 
 int main() {

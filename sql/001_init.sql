@@ -2,7 +2,7 @@ CREATE TYPE level AS ENUM('INTRODUTORY', 'BASIC', 'BEGINNER', 'INTERMEDIATE', 'A
 
 CREATE TYPE enrolled AS ENUM('ENROLLED', 'UNENROLLED', 'SUSPENDED', 'GRADUATED');
 
-CREATE TYPE user_role AS ENUM('STUDENT', 'TEACHER', 'ADMIN')
+CREATE TYPE user_role AS ENUM('STUDENT', 'ADMIN')
 
 CREATE TABLE IF NOT EXISTS user {
   id SERIAL PRIMARY KEY,
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS enrollments (
   status enrolled NOT NULL,
   CONSTRAINT fk_student
       FOREIGN KEY(student_id)
-        REFERENCES students(id),
+        REFERENCES users(id),
   CONSTRAINT fk_course
       FOREIGN KEY(course_id)
         REFERENCES courses(id)

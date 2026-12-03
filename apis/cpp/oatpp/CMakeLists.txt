@@ -1,9 +1,13 @@
+set(CMAKE_CXX_USE_RESPONSE_FILE_FOR_INCLUDES OFF CACHE BOOL "" FORCE)
+set(CMAKE_C_USE_RESPONSE_FILE_FOR_INCLUDES OFF CACHE BOOL "" FORCE)
+
 cmake_minimum_required(VERSION 3.10)
 project(polyglot_lab CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 
 # Busca os pacotes instalados no sistema
+list(APPEND CMAKE_PREFIX_PATH "C:/oatpp/install" "C:/Anaconda/Library")
 find_package(oatpp 1.4.0 REQUIRED)
 find_package(oatpp-swagger 1.4.0 REQUIRED)
 find_package(oatpp-postgresql 1.4.0 REQUIRED)
