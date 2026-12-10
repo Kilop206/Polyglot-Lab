@@ -156,6 +156,12 @@ class UserDto : public oatpp::DTO {
         info->required = false;
     }
 
+    DTO_FIELD(String, password);
+    DTO_FIELD_INFO(password) {
+        info->description = "Password";
+        info->required = false;
+    }
+
     DTO_FIELD(Boolean, active) = true;
     DTO_FIELD_INFO(active) {
         info->description = "Usuário ativo";
@@ -175,13 +181,20 @@ class UserDto : public oatpp::DTO {
                           fullname->length() <= 255,
                           oatpp::web::protocol::http::Status::CODE_422, "O campo 'fullname' é obrigatório e deve ter menos de 256 caracteres");
                 
-        std::regex pattern(R"(^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$)");
+        std::regex patternEmail(R"(^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$)");
 
         OATPP_ASSERT_HTTP(email &&
                           !email->empty() &&
                           email->length() <= 255 &&
-                          std::regex_match(*email, pattern),
+                          std::regex_match(*email, patternEmail),
                           oatpp::web::protocol::http::Status::CODE_422, "O campo 'email' é obrigatório, deve ter menos de 256 caracteres e deve seguir o padrão 'email@dominio.com'");
+
+        std::regex passwordPattern(R"(^[a-zA-Z0-9._%+!@*&$#-]+$)");
+
+        OATPP_ASSERT_HTTP(password &&
+                          std::regex_match(*password, passwordPattern) &&
+                          password->length() > 7,
+                          oatpp::web::protocol::http::Status::CODE_422, "O campo 'password' é obrigatório, deve ter 8 ou mais caracteres, conter 1 letra maiúscula, 1 letra minúscula e 1 caractere especial")
     }
 };
 
