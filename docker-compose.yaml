@@ -2,7 +2,7 @@ services:
   polyglot_db:
     container_name: polyglot_db
     image: postgres:17
-    restart: on-failure
+    restart: unless-stopped
     secrets:
       - db_user
       - db_password

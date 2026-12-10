@@ -1,0 +1,456 @@
+name: PolyglotLab CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: polyglotlab-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    name: Discover API implementations
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.discover.outputs.matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build implementation matrix
+        id: discover
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path("apis")
+          if not root.is_dir():
+              raise SystemExit("The 'apis/' directory was not found at the repository root.")
+
+          ignored_parts = {
+              ".git", ".venv", "venv", "node_modules", "vendor", "build",
+              "dist", "target", "bin", "obj", "__pycache__", ".pytest_cache"
+          }
+
+          source_extensions = {
+              "cpp": {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"},
+              "cs": {".cs"},
+              "go": {".go"},
+              "java": {".java"},
+              "python": {".py"},
+              "rust": {".rs"},
+          }
+
+          manifest_names = {
+              "cpp": {"CMakeLists.txt", "Makefile"},
+              "cs": set(),  # .csproj/.sln/.slnx are checked separately.
+              "go": {"go.mod"},
+              "java": {"pom.xml", "build.gradle", "build.gradle.kts", "gradlew", "mvnw"},
+              "python": {"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "requirements-dev.txt"},
+              "rust": {"Cargo.toml"},
+          }
+
+          projects = []
+          for language_dir in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+              language = language_dir.name.lower()
+              if language not in source_extensions:
+                  raise SystemExit(f"Unsupported language directory '{language_dir}'. Add its toolchain and checks to ci.yaml rather than silently skipping it.")
+
+              for project_dir in sorted(p for p in language_dir.iterdir() if p.is_dir() and not p.name.startswith(".")):
+                  files = [
+                      file for file in project_dir.rglob("*")
+                      if file.is_file() and not any(part in ignored_parts for part in file.parts)
+                  ]
+                  root_files = [file for file in project_dir.iterdir() if file.is_file()]
+
+                  has_sources = any(file.suffix.lower() in source_extensions[language] for file in files)
+
+                  if language == "cs":
+                      has_manifest = any(
+                          file.suffix.lower() in {".csproj", ".sln", ".slnx"}
+                          for file in files
+                      )
+                  else:
+                      has_manifest = any(file.name in manifest_names[language] for file in root_files)
+
+                  projects.append({
+                      "path": project_dir.as_posix(),
+                      "language": language,
+                      "has_sources": has_sources,
+                      "has_manifest": has_manifest,
+                  })
+
+          if not projects:
+              raise SystemExit("No implementation directories were found under apis/<language>/<implementation>/.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("matrix=" + json.dumps({"include": projects}, separators=(",", ":")), file=output)
+          print(f"::notice::Discovered {len(projects)} implementation directories.")
+          for project in projects:
+              state = "source detected" if project["has_sources"] else "placeholder/no source yet"
+              print(f"::notice::{project['path']}: {state}")
+          PY
+
+  implementation-tests:
+    name: Test ${{ matrix.path }}
+    needs: discover
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up C++ toolchain
+        if: matrix.language == 'cpp' && matrix.has_sources
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake ninja-build cppcheck pkg-config \
+            libssl-dev libsqlite3-dev zlib1g-dev uuid-dev
+
+      - name: Set up .NET SDK
+        if: matrix.language == 'cs' && matrix.has_sources && matrix.has_manifest
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+
+      - name: Set up Go
+        if: matrix.language == 'go' && matrix.has_sources && matrix.has_manifest
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Set up Java
+        if: matrix.language == 'java' && matrix.has_sources && matrix.has_manifest
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        if: matrix.language == 'python' && matrix.has_sources && matrix.has_manifest
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Set up Rust
+        if: matrix.language == 'rust' && matrix.has_sources && matrix.has_manifest
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Run build, tests, and language-specific checks
+        if: matrix.has_sources
+        shell: bash
+        env:
+          PROJECT_PATH: ${{ matrix.path }}
+          PROJECT_LANGUAGE: ${{ matrix.language }}
+          HAS_MANIFEST: ${{ matrix.has_manifest }}
+        run: |
+          set -Eeuo pipefail
+
+          if [[ "$HAS_MANIFEST" != "true" ]]; then
+            echo "::error::Source code exists in '$PROJECT_PATH', but no recognized build/dependency manifest was found. Add the appropriate project manifest before enabling CI for this implementation."
+            exit 1
+          fi
+
+          case "$PROJECT_LANGUAGE" in
+            cpp)
+              if [[ -f "$PROJECT_PATH/CMakeLists.txt" ]]; then
+                cmake -S "$PROJECT_PATH" -B "$PROJECT_PATH/build" -G Ninja \
+                  -DCMAKE_BUILD_TYPE=Release \
+                  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+                cmake --build "$PROJECT_PATH/build" --parallel
+
+                test_count="$(ctest --test-dir "$PROJECT_PATH/build" --show-only=json-v1 | jq '.tests | length')"
+                if [[ "$test_count" -gt 0 ]]; then
+                  ctest --test-dir "$PROJECT_PATH/build" --output-on-failure
+                else
+                  echo "::warning::No CTest tests were registered in '$PROJECT_PATH'. The project was built, but no C++ tests ran."
+                fi
+              elif [[ -f "$PROJECT_PATH/Makefile" ]]; then
+                make -C "$PROJECT_PATH" --jobs="$(nproc)"
+                if grep -Eq '^test[[:space:]]*:' "$PROJECT_PATH/Makefile"; then
+                  make -C "$PROJECT_PATH" test
+                else
+                  echo "::warning::No 'test' target was found in '$PROJECT_PATH/Makefile'. The project was built, but no C++ tests ran."
+                fi
+              else
+                echo "::error::C++ implementations must provide CMakeLists.txt or Makefile."
+                exit 1
+              fi
+
+              cppcheck --enable=warning,performance,portability \
+                --error-exitcode=1 --inline-suppr --std=c++20 \
+                --exclude="$PROJECT_PATH/build" "$PROJECT_PATH"
+              ;;
+
+            cs)
+              project_file="$(find "$PROJECT_PATH" -type f \( -name '*.sln' -o -name '*.slnx' -o -name '*.csproj' \) -print -quit)"
+              if [[ -z "$project_file" ]]; then
+                echo "::error::No .sln, .slnx, or .csproj file found in '$PROJECT_PATH'."
+                exit 1
+              fi
+              if ! find "$PROJECT_PATH" -type f \( -iname '*test*.cs' -o -iname '*tests*.cs' \) -print -quit | grep -q .; then
+                echo "::warning::No likely C# test files were detected in '$PROJECT_PATH'. dotnet test will still run, but there may be no tests to execute."
+              fi
+              dotnet test "$project_file" --configuration Release --verbosity minimal
+              ;;
+
+            go)
+              cd "$PROJECT_PATH"
+              go mod download
+              go vet ./...
+              if find . -type f -name '*_test.go' -print -quit | grep -q .; then
+                go test -race ./...
+              else
+                echo "::warning::No Go test files were found in '$PROJECT_PATH'. go test will still run package checks, but no unit tests may execute."
+                go test -race ./...
+              fi
+              go install golang.org/x/vuln/cmd/govulncheck@latest
+              echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+              "$(go env GOPATH)/bin/govulncheck" ./...
+              ;;
+
+            java)
+              if [[ ! -d "$PROJECT_PATH/src/test" ]]; then
+                echo "::warning::No conventional Java src/test directory was found in '$PROJECT_PATH'. The build will run, but there may be no tests to execute."
+              fi
+              if [[ -f "$PROJECT_PATH/mvnw" ]]; then
+                chmod +x "$PROJECT_PATH/mvnw"
+                "$PROJECT_PATH/mvnw" -B -ntp verify
+              elif [[ -f "$PROJECT_PATH/pom.xml" ]]; then
+                mvn -B -ntp -f "$PROJECT_PATH/pom.xml" verify
+              elif [[ -f "$PROJECT_PATH/gradlew" ]]; then
+                chmod +x "$PROJECT_PATH/gradlew"
+                "$PROJECT_PATH/gradlew" -p "$PROJECT_PATH" --no-daemon clean check
+              elif [[ -f "$PROJECT_PATH/build.gradle" || -f "$PROJECT_PATH/build.gradle.kts" ]]; then
+                echo "::error::A Gradle build file was found, but the Gradle Wrapper is missing. Add gradlew and the gradle/wrapper files for reproducible CI builds."
+                exit 1
+              else
+                echo "::error::No Maven or Gradle build file found in '$PROJECT_PATH'."
+                exit 1
+              fi
+              ;;
+
+            python)
+              python -m pip install --upgrade pip
+              if [[ -f "$PROJECT_PATH/requirements.txt" ]]; then
+                python -m pip install -r "$PROJECT_PATH/requirements.txt"
+              fi
+              if [[ -f "$PROJECT_PATH/requirements-dev.txt" ]]; then
+                python -m pip install -r "$PROJECT_PATH/requirements-dev.txt"
+              fi
+              if [[ -f "$PROJECT_PATH/pyproject.toml" || -f "$PROJECT_PATH/setup.py" || -f "$PROJECT_PATH/setup.cfg" ]]; then
+                python -m pip install -e "$PROJECT_PATH"
+              fi
+              python -m pip install pytest ruff bandit pip-audit
+
+              ruff check "$PROJECT_PATH"
+              bandit -r "$PROJECT_PATH" -x "$PROJECT_PATH/tests,$PROJECT_PATH/.venv" -q
+              (cd "$PROJECT_PATH" && pip-audit)
+
+              if [[ -f "$PROJECT_PATH/manage.py" ]]; then
+                python "$PROJECT_PATH/manage.py" check
+              fi
+
+              if find "$PROJECT_PATH" -type f \( -name 'test_*.py' -o -name '*_test.py' \) -print -quit | grep -q .; then
+                pytest -q "$PROJECT_PATH"
+              else
+                echo "::warning::No Python test files were found in '$PROJECT_PATH'. Static and dependency checks ran, but pytest did not run."
+              fi
+              ;;
+
+            rust)
+              if ! grep -R -E --include='*.rs' '#\[(tokio::)?test\]' "$PROJECT_PATH" >/dev/null 2>&1 && [[ ! -d "$PROJECT_PATH/tests" ]]; then
+                echo "::warning::No Rust test functions or tests/ directory were found in '$PROJECT_PATH'. cargo test will still run, but there may be no tests to execute."
+              fi
+              cd "$PROJECT_PATH"
+              cargo fmt --all -- --check
+              cargo clippy --workspace --all-targets --all-features -- -D warnings
+              cargo test --workspace --all-features
+              cargo install cargo-audit --locked
+              cargo audit
+              ;;
+
+            *)
+              echo "::error::Unsupported language '$PROJECT_LANGUAGE'."
+              exit 1
+              ;;
+          esac
+
+      - name: Report placeholder directory
+        if: ${{ !matrix.has_sources }}
+        run: echo "No source files found in ${{ matrix.path }}. This directory is treated as a placeholder and is skipped."
+
+  secret-scan:
+    name: Secret scanning (Gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Scan for leaked credentials
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  sast:
+    name: Static application security testing (Semgrep)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install Semgrep
+        run: python -m pip install --upgrade semgrep
+
+      - name: Run security rules
+        run: |
+          semgrep scan \
+            --config p/security-audit \
+            --config p/secrets \
+            --error \
+            --metrics=off \
+            .
+
+  dependency-scan:
+    name: Dependency and configuration scanning (Trivy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Scan dependencies, secrets, and misconfigurations
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+
+  dependency-review:
+    name: Pull request dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+
+  sbom:
+    name: Generate CycloneDX SBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Generate SBOM
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: cyclonedx
+          output: polyglotlab-sbom.cdx.json
+          exit-code: '0'
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: polyglotlab-sbom-${{ github.sha }}
+          path: polyglotlab-sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 30
+
+  quality-gate:
+    name: PolyglotLab Quality Gate
+    if: always()
+    needs:
+      - discover
+      - implementation-tests
+      - secret-scan
+      - sast
+      - dependency-scan
+      - dependency-review
+      - sbom
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify required jobs
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISCOVER_RESULT: ${{ needs.discover.result }}
+          IMPLEMENTATION_RESULT: ${{ needs.implementation-tests.result }}
+          GITLEAKS_RESULT: ${{ needs.secret-scan.result }}
+          SEMGREP_RESULT: ${{ needs.sast.result }}
+          TRIVY_RESULT: ${{ needs.dependency-scan.result }}
+          DEPENDENCY_REVIEW_RESULT: ${{ needs.dependency-review.result }}
+          SBOM_RESULT: ${{ needs.sbom.result }}
+        run: |
+          set -Eeuo pipefail
+          failed=0
+
+          check_job() {
+            local label="$1"
+            local result="$2"
+            if [[ "$result" != "success" ]]; then
+              echo "::error::$label finished with status: $result"
+              failed=1
+            else
+              echo "::notice::$label passed."
+            fi
+          }
+
+          check_job "Implementation discovery" "$DISCOVER_RESULT"
+          check_job "Implementation builds and tests" "$IMPLEMENTATION_RESULT"
+          check_job "Gitleaks secret scan" "$GITLEAKS_RESULT"
+          check_job "Semgrep SAST" "$SEMGREP_RESULT"
+          check_job "Trivy dependency/configuration scan" "$TRIVY_RESULT"
+          check_job "SBOM generation" "$SBOM_RESULT"
+
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            check_job "Dependency review" "$DEPENDENCY_REVIEW_RESULT"
+          fi
+
+          if [[ "$failed" -ne 0 ]]; then
+            echo "::error::PolyglotLab CI failed. Resolve the checks above before merging."
+            exit 1
+          fi
+
+          echo "::notice::All required PolyglotLab CI checks passed."
